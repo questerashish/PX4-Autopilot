@@ -135,16 +135,55 @@ else()
 	target_include_directories(microxrceddsclient INTERFACE ${microxrceddsclient_build_dir}/include)
 
 
+	# Optional out-of-tree DDS topic overlays. Standalone builds leave this empty.
+	# External modules can ship dds_topics.yaml next to msg/ so proprietary
+	# topic lists stay out of this tree. UXRCE_DDS_TOPICS_OVERLAY adds extra files.
+	set(UXRCE_DDS_TOPICS_OVERLAY "" CACHE STRING "Additional uXRCE-DDS topic overlay YAML files")
+	set(uxrce_dds_topic_overlays "")
+	if(NOT EXTERNAL_MODULES_LOCATION STREQUAL "")
+		foreach(_uxrce_overlay
+				"${EXTERNAL_MODULES_LOCATION}/dds_topics.yaml"
+				"${EXTERNAL_MODULES_LOCATION}/msg/dds_topics.yaml")
+			if(EXISTS "${_uxrce_overlay}")
+				list(APPEND uxrce_dds_topic_overlays "${_uxrce_overlay}")
+			endif()
+		endforeach()
+	endif()
+
+	if(DEFINED UXRCE_DDS_TOPICS_OVERLAY AND NOT UXRCE_DDS_TOPICS_OVERLAY STREQUAL "")
+		foreach(_uxrce_overlay ${UXRCE_DDS_TOPICS_OVERLAY})
+			get_filename_component(_uxrce_overlay "${_uxrce_overlay}" ABSOLUTE)
+			if(NOT EXISTS "${_uxrce_overlay}")
+				message(FATAL_ERROR "UXRCE_DDS_TOPICS_OVERLAY file not found: ${_uxrce_overlay}")
+			endif()
+			list(APPEND uxrce_dds_topic_overlays "${_uxrce_overlay}")
+		endforeach()
+	endif()
+
+	if(uxrce_dds_topic_overlays)
+		list(REMOVE_DUPLICATES uxrce_dds_topic_overlays)
+		message(STATUS "uxrce_dds_client: merging DDS topic overlay(s): ${uxrce_dds_topic_overlays}")
+	endif()
+
+	set(uxrce_dds_generate_cmd
+		${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/generate_dds_topics.py
+		--client-outdir ${CMAKE_CURRENT_BINARY_DIR}
+		--dds-topics-file ${CMAKE_CURRENT_SOURCE_DIR}/dds_topics.yaml
+		--template_file ${CMAKE_CURRENT_SOURCE_DIR}/dds_topics.h.em
+	)
+	foreach(_uxrce_overlay ${uxrce_dds_topic_overlays})
+		list(APPEND uxrce_dds_generate_cmd --dds-topics-overlay ${_uxrce_overlay})
+	endforeach()
+
 	add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/dds_topics.h
-		COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/generate_dds_topics.py
-			--client-outdir ${CMAKE_CURRENT_BINARY_DIR}
-			--dds-topics-file ${CMAKE_CURRENT_SOURCE_DIR}/dds_topics.yaml
-			--template_file ${CMAKE_CURRENT_SOURCE_DIR}/dds_topics.h.em
+		COMMAND ${uxrce_dds_generate_cmd}
 		DEPENDS
 			${CMAKE_CURRENT_SOURCE_DIR}/generate_dds_topics.py
 			${CMAKE_CURRENT_SOURCE_DIR}/dds_topics.yaml
 			${CMAKE_CURRENT_SOURCE_DIR}/dds_topics.h.em
+			${uxrce_dds_topic_overlays}
 		COMMENT "Generating XRCE-DDS topic bridge"
+		VERBATIM
 	)
 	add_custom_target(topic_bridge_files DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/dds_topics.h)
 

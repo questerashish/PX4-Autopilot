@@ -74,6 +74,36 @@ The new uORB messages can be used like any other uORB message as described [here
 The out-of-tree uORB message definitions cannot have the same name as any of the normal uORB messages.
 :::
 
+## Out-of-Tree uXRCE-DDS Topics
+
+Out-of-tree uORB topics are not listed in the in-tree [`dds_topics.yaml`](../middleware/dds_topics.md) file.
+A standalone `px4_sitl_default` build therefore stays independent of any external message set.
+
+To bridge those topics to ROS 2, place a `dds_topics.yaml` overlay in the external modules tree.
+The overlay uses the same `publications`, `subscriptions`, and `subscriptions_multi` lists as the in-tree file.
+At configure time, `uxrce_dds_client` merges these files when they exist:
+
+- `$EXTERNAL_MODULES_LOCATION/dds_topics.yaml`
+- `$EXTERNAL_MODULES_LOCATION/msg/dds_topics.yaml`
+
+You can also pass extra overlay files with the CMake cache variable `UXRCE_DDS_TOPICS_OVERLAY` (semicolon-separated paths).
+
+Example overlay for an external health topic:
+
+```yaml
+publications:
+  - topic: /fmu/out/ext_nav_health
+    type: px4_msgs::msg::ExtNavHealth
+    rate_limit: 10.
+```
+
+The matching `.msg` file must be listed in `$EXTERNAL_MODULES_LOCATION/msg/CMakeLists.txt` so the uORB and uCDR headers exist.
+ROS 2 applications also need the same message definition in their `px4_msgs` workspace.
+Duplicate topics with the same type are ignored.
+A duplicate topic with a different type fails the build.
+
+Standard GPS-denied inputs `/fmu/in/vehicle_visual_odometry` and `/fmu/in/aux_global_position` remain in the in-tree YAML.
+
 ## Building External Modules and uORB Messages
 
 Execute `make px4_sitl EXTERNAL_MODULES_LOCATION=<path>`.

@@ -38,54 +38,96 @@
 import sys
 import os
 import argparse
+import copy
 import re
-import em
 import yaml
 
-parser = argparse.ArgumentParser()
-parser.add_argument("-y", "--dds-topics-file", dest='yaml_file', type=str,
-                    help="Setup topics file path, by default using 'dds_topics.yaml'")
-
-parser.add_argument("-t", "--template_file", dest='template_file', type=str,
-                    help="DDS topics template file")
-
-parser.add_argument("-u", "--client-outdir", dest='clientdir', type=str,
-                    help="Client output dir, by default using relative path 'src/modules/uxrce_dds_client'", default=None)
-
-if len(sys.argv) <= 1:
-    parser.print_usage()
-    exit(-1)
-
-# Parse arguments
-args = parser.parse_args()
-
-# Client files output path
-client_out_dir = os.path.abspath(args.clientdir)
-template_file = os.path.join(args.template_file)
-
-# Make sure output directory exists:
-if not os.path.isdir(client_out_dir):
-    os.makedirs(client_out_dir)
-
-output_file = os.path.join(client_out_dir, os.path.basename(template_file).replace(".em", ""))
-folder_name = os.path.dirname(output_file)
-
-if not os.path.exists(folder_name):
-    os.makedirs(folder_name)
+TOPIC_SECTIONS = ("publications", "subscriptions", "subscriptions_multi")
 
 
+def load_dds_topics(path):
+    """Load a dds_topics.yaml file. Empty files become an empty mapping."""
+    with open(path, "r") as yaml_file:
+        loaded = yaml.safe_load(yaml_file)
 
-# open yaml file to load dictionary of publications and subscriptions
-with open(args.yaml_file, 'r') as file:
-    msg_map = yaml.safe_load(file)
+    if loaded is None:
+        return {}
 
-# Get DDS namespace from environment, default to empty string
-namespace = os.getenv('PX4_UXRCE_DDS_NS', '')
+    if not isinstance(loaded, dict):
+        raise ValueError(f"{path}: expected a YAML mapping of DDS topic lists")
 
-merged_em_globals = {}
-all_type_includes = []
+    return loaded
 
-def process_message_type(msg_type):
+
+def _topic_identity(section, entry, source):
+    if not isinstance(entry, dict):
+        raise ValueError(f"{source}: {section} entries must be mappings")
+
+    topic = entry.get("topic")
+    msg_type = entry.get("type")
+
+    if not topic or not msg_type:
+        raise ValueError(f"{source}: each {section} entry needs 'topic' and 'type'")
+
+    if section == "publications":
+        instance = entry.get("instance", 0)
+        if not (type(instance) is int and instance >= 0):
+            raise TypeError("`instance` must be a non negative integer")
+        return (topic, instance)
+
+    return topic
+
+
+def merge_dds_topics(base, overlay, overlay_source="overlay"):
+    """Append overlay publications/subscriptions onto a base topic map.
+
+    Duplicate topic identities with the same type are skipped. A duplicate
+    identity with a different type is an error so overlays cannot silently
+    rewrite the in-tree bridge.
+    """
+    merged = copy.deepcopy(base) if base else {}
+
+    for section in TOPIC_SECTIONS:
+        merged[section] = list(merged.get(section) or [])
+
+    index = {section: {} for section in TOPIC_SECTIONS}
+
+    for section in TOPIC_SECTIONS:
+        for entry in merged[section]:
+            identity = _topic_identity(section, entry, "base")
+            index[section][identity] = entry
+
+    overlay = overlay or {}
+
+    for section in TOPIC_SECTIONS:
+        for entry in overlay.get(section) or []:
+            identity = _topic_identity(section, entry, overlay_source)
+            existing = index[section].get(identity)
+
+            if existing is None:
+                cloned = copy.deepcopy(entry)
+                merged[section].append(cloned)
+                index[section][identity] = cloned
+            elif existing.get("type") != entry.get("type"):
+                raise ValueError(
+                    f"{overlay_source}: {section} topic {entry.get('topic')!r} "
+                    f"type {entry.get('type')!r} conflicts with existing type "
+                    f"{existing.get('type')!r}"
+                )
+
+    return merged
+
+
+def load_and_merge_dds_topics(base_path, overlay_paths=None):
+    merged = load_dds_topics(base_path)
+
+    for overlay_path in overlay_paths or []:
+        merged = merge_dds_topics(merged, load_dds_topics(overlay_path), overlay_path)
+
+    return merged
+
+
+def process_message_type(msg_type, namespace, all_type_includes):
     # Add namespace to topic
     msg_type['topic'] = f"/{namespace}{msg_type['topic']}" if namespace else msg_type['topic']
 
@@ -133,6 +175,7 @@ def process_message_type(msg_type):
     else:
         msg_type['pub_options_str'] = ''
 
+
 def process_message_instance(msg_type):
     if 'instance' in msg_type:
         # if instance is given, check if it is a non negative integer
@@ -144,40 +187,104 @@ def process_message_instance(msg_type):
         # if instance is not given,
         msg_type['instance'] = 0
 
-merged_em_globals['namespace'] = namespace
 
-pubs = msg_map.get('publications') or []
-for p in pubs:
-    process_message_type(p)
-    process_message_instance(p)
+def generate_dds_topics(yaml_file, template_file, clientdir, overlay_files=None):
+    import em
 
-merged_em_globals['publications'] = pubs
+    # Client files output path
+    client_out_dir = os.path.abspath(clientdir)
+    template_file = os.path.join(template_file)
 
-subs = msg_map.get('subscriptions') or []
-for s in subs:
-    process_message_type(s)
+    # Make sure output directory exists:
+    if not os.path.isdir(client_out_dir):
+        os.makedirs(client_out_dir)
 
-merged_em_globals['subscriptions'] = subs
+    output_file = os.path.join(client_out_dir, os.path.basename(template_file).replace(".em", ""))
+    folder_name = os.path.dirname(output_file)
 
-subs_multi = msg_map.get('subscriptions_multi') or []
-for sd in subs_multi:
-    process_message_type(sd)
+    if not os.path.exists(folder_name):
+        os.makedirs(folder_name)
 
-merged_em_globals['subscriptions_multi'] = subs_multi
+    msg_map = load_and_merge_dds_topics(yaml_file, overlay_files)
 
-merged_em_globals['type_includes'] = sorted(set(all_type_includes))
+    # Get DDS namespace from environment, default to empty string
+    namespace = os.getenv('PX4_UXRCE_DDS_NS', '')
 
+    merged_em_globals = {}
+    all_type_includes = []
 
-# run interpreter
-ofile = open(output_file, 'w')
-interpreter = em.Interpreter(output=ofile, globals=merged_em_globals, options={em.RAW_OPT: True, em.BUFFERED_OPT: True})
+    merged_em_globals['namespace'] = namespace
 
-try:
-    interpreter.file(open(template_file))
-except OSError as e:
+    pubs = msg_map.get('publications') or []
+    for p in pubs:
+        process_message_type(p, namespace, all_type_includes)
+        process_message_instance(p)
+
+    merged_em_globals['publications'] = pubs
+
+    subs = msg_map.get('subscriptions') or []
+    for s in subs:
+        process_message_type(s, namespace, all_type_includes)
+
+    merged_em_globals['subscriptions'] = subs
+
+    subs_multi = msg_map.get('subscriptions_multi') or []
+    for sd in subs_multi:
+        process_message_type(sd, namespace, all_type_includes)
+
+    merged_em_globals['subscriptions_multi'] = subs_multi
+
+    merged_em_globals['type_includes'] = sorted(set(all_type_includes))
+
+    # run interpreter
+    ofile = open(output_file, 'w')
+    interpreter = em.Interpreter(output=ofile, globals=merged_em_globals, options={em.RAW_OPT: True, em.BUFFERED_OPT: True})
+
+    try:
+        with open(template_file) as template_handle:
+            interpreter.file(template_handle)
+    except OSError:
+        ofile.close()
+        os.remove(output_file)
+        raise
+
+    interpreter.shutdown()
     ofile.close()
-    os.remove(output_file)
-    raise
+    return output_file
 
-interpreter.shutdown()
-ofile.close()
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("-y", "--dds-topics-file", dest='yaml_file', type=str,
+                        help="Setup topics file path, by default using 'dds_topics.yaml'")
+
+    parser.add_argument("--dds-topics-overlay", dest='overlay_files', action='append', default=[],
+                        help="Optional extra dds_topics.yaml overlay merged after the base file. Repeatable.")
+
+    parser.add_argument("-t", "--template_file", dest='template_file', type=str,
+                        help="DDS topics template file")
+
+    parser.add_argument("-u", "--client-outdir", dest='clientdir', type=str,
+                        help="Client output dir, by default using relative path 'src/modules/uxrce_dds_client'", default=None)
+
+    args = parser.parse_args(argv)
+
+    if not args.yaml_file or not args.template_file or not args.clientdir:
+        parser.print_usage()
+        sys.exit(-1)
+
+    return args
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+
+    if len(argv) < 1:
+        parse_args(["-h"])
+
+    args = parse_args(argv)
+    generate_dds_topics(args.yaml_file, args.template_file, args.clientdir, args.overlay_files)
+
+
+if __name__ == "__main__":
+    main()
