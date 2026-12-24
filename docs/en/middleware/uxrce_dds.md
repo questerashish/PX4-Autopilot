@@ -52,6 +52,8 @@ The agent has no dependency on client code.
 It can be built standalone or in a ROS 2 workspace.
 
 When PX4 is built, a code generator uses the uORB message definitions in the source tree ([PX4-Autopilot/msg](https://github.com/PX4/PX4-Autopilot/tree/main/msg)) to compile support for the subset of uORB topics in [/src/modules/uxrce_dds_client/dds_topics.yaml](../middleware/dds_topics.md) into [uxrce_dds_client](../modules/modules_system.md#uxrce-dds-client).
+Out-of-tree modules can merge extra topics from a `dds_topics.yaml` overlay under [`EXTERNAL_MODULES_LOCATION`](../advanced/out_of_tree_modules.md#out-of-tree-uxrce-dds-topics).
+Standalone builds without that overlay keep the in-tree topic list unchanged.
 
 PX4 main or release builds automatically export the set of uORB messages definitions in the build to an associated branch in [PX4/px4_msgs](https://github.com/PX4/px4_msgs).
 
@@ -568,6 +570,7 @@ Deadline, lifespan, and lease durations are also all set to "default".
 
 The PX4 [dds_topics.yaml](../middleware/dds_topics.md) file defines the set of PX4 uORB topics that are built into firmware and published.
 More precisely, it completely defines the relationship/pairing between PX4 uORB and ROS 2 messages.
+Builds with [`EXTERNAL_MODULES_LOCATION`](../advanced/out_of_tree_modules.md#out-of-tree-uxrce-dds-topics) can append extra entries from an external overlay file.
 
 The file is structured as follows:
 

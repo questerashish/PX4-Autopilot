@@ -31,7 +31,7 @@ jobs:
 
     - name: Install tools
       run: |
-        pip install mypy types-requests types-PyYAML flake8 pyyaml
+        pip install mypy types-requests types-PyYAML flake8 pyyaml 'empy>=3.3,<4'
         pip install -r Tools/setup/test-requirements.txt
 
     - name: Check MAVSDK test scripts with mypy
@@ -61,3 +61,6 @@ jobs:
 
     - name: Test submodule check
       run: python3 -m unittest discover -s Tools -p 'test_check_submodules.py' -v
+
+    - name: Test uXRCE-DDS topic overlay merge
+      run: python3 -m unittest discover -s src/modules/uxrce_dds_client -p 'test_*.py' -v

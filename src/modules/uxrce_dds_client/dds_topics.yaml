@@ -1,6 +1,9 @@
 #####
 #
 # This file maps all the topics that are to be used on the uXRCE-DDS client.
+# Out-of-tree modules can merge extra publications/subscriptions from
+# $EXTERNAL_MODULES_LOCATION/dds_topics.yaml (or msg/dds_topics.yaml)
+# without editing this file. Standalone builds ignore a missing overlay.
 #
 #####
 publications:
